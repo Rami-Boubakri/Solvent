@@ -1,0 +1,65 @@
+name: Audit finding
+description: Track one security finding from discovery to fix
+title: "[F-XX] "
+labels: ["finding"]
+body:
+  - type: input
+    id: finding-id
+    attributes:
+      label: Finding ID
+      placeholder: F-04
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - Critical
+        - High
+        - Medium
+        - Low
+        - Informational
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: Contract, function and line numbers
+      placeholder: EcoLend_vulnerable.sol, functionName(), L10-L25
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What is wrong and why
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: What an attacker can do and what is lost
+    validations:
+      required: true
+  - type: textarea
+    id: poc
+    attributes:
+      label: Proof of concept
+      description: Test file and command that reproduce the issue
+      placeholder: forge test --match-path test/exploits/F04_UnitMismatch.t.sol -vvvv
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+  - type: checkboxes
+    id: done
+    attributes:
+      label: Done when
+      options:
+        - label: Write-up added in audit/findings/
+        - label: Exploit test passes against the vulnerable contract
+        - label: Fix added in EcoLend_Securise.sol
+        - label: Same exploit fails against the secured contract
