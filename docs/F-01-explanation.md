@@ -1,8 +1,8 @@
 # F-01 Walkthrough — Missing Access Control on Admin Functions
 
 ## What we built
-1. `audit/findings/F-01-access-control.md` — the formal audit finding write-up matching every field required by Step 1 and Step 2 of the EcoLend assignment (location, category, severity, OWASP SC01:2025, attack scenario, observed state, PoC command, recommendation).
-2. `test/exploits/F01_AccessControl.t.sol` — a Foundry exploit suite with 4 automated tests proving that an unprivileged attacker can exploit every unprotected admin function in `EcoLend_vulnerable.sol`.
+1. `audit/findings/F-01-access-control.md` — formal audit finding write-up matching every field required by Step 1 and Step 2 of the EcoLend assignment (location, category, severity, OWASP SC01:2025, attack scenario, observed state, PoC command, recommendation).
+2. `test/exploits/F01_AccessControl.t.sol` — industry-standard Foundry exploit PoC (6 tests: 4 deterministic exploit proofs + 2 fuzz tests running 1,000 randomized callers each) with NatSpec headers, `console2` before/after telemetry, `vm.expectEmit` event checks, and explicit assertion messages.
 
 ## Why the vulnerability exists
 In `EcoLend_vulnerable.sol`:
@@ -11,16 +11,18 @@ In `EcoLend_vulnerable.sol`:
 - As a result, all 6 admin functions (lines 167–194) are wide open to any caller on Ethereum.
 
 ## How the Foundry exploit test works
-- **`setUp()`** runs automatically before each test so every test starts from a clean blockchain state:
-  - `makeAddr("...")` creates deterministic test addresses (`owner`, `victim`, `attacker`, `fakeOracle`).
-  - `vm.prank(owner)` makes the very next call come from `owner`, so `owner` deploys `EcoLend` and becomes `proprietaire`.
-  - `vm.deal(victim, 10 ether)` gives `victim` 10 ETH, and `victim` calls `deposerGarantie{ value: 10 ether }()`.
-- **`test_attackerCanDrainAllFunds()`**: `attacker` (who has 0 ETH and is not `owner`) calls `retirerFondsAdmin(10 ether)`. The contract sends all 10 ETH to `attacker`. Crucially, `retirerFondsAdmin` never updates `garantieDeposee[victim]` or `totalGarantie`, so the contract balance is `0` while accounting still claims `10 ether` — proving total insolvency.
-- **`test_attackerCanTakeOwnership()`**: `attacker` calls `transfererPropriete(attacker)` and permanently replaces `owner` as `proprietaire`.
-- **`test_attackerCanHijackOracle()`**: `attacker` calls `modifierOracle(fakeOracle)` and swaps the price feed to a malicious contract (the entry point for F-02).
-- **`test_attackerCanTamperParameters()`**: using `vm.startPrank(attacker)` / `vm.stopPrank()` (which spoofs multiple consecutive calls), `attacker` sets `seuilLiquidation = 1`, `ratioEmpruntMax = 100`, and `tauxInteretAnnuel = 1000`.
+- **`setUp()`** runs before every test to create a clean state:
+  - `makeAddr(...)` and `vm.label(...)` create readable, labeled addresses (`Owner`, `Victim`, `Attacker`, `MaliciousOracle`, `EcoLend_Vulnerable`) so traces are easy to read.
+  - `vm.prank(owner)` deploys `EcoLend` as `owner`.
+  - `vm.deal(victim, 10 ether)` funds `victim`, who deposits 10 ETH via `deposerGarantie()`.
+- **`test_attackerCanDrainAllFunds()`**: logs `[BEFORE]` and `[AFTER]` balances via `console2.log`, proves `attacker` drains all 10 ETH with one `retirerFondsAdmin()` call, and proves the protocol becomes insolvent (`address(ecoLend).balance < totalGarantie`).
+- **`test_attackerCanTakeOwnership()`**: proves `attacker` overwrites `proprietaire` via `transfererPropriete()`.
+- **`test_attackerCanHijackOracle()`**: uses `vm.expectEmit` to verify `ParametreModifie("oraclePrix", ...)` is emitted while `attacker` replaces `oraclePrix`.
+- **`test_attackerCanTamperParameters()`**: uses `vm.startPrank` / `vm.stopPrank` and `vm.expectEmit` to prove `attacker` can mutate `seuilLiquidation`, `ratioEmpruntMax`, and `tauxInteretAnnuel`.
+- **`testFuzz_anyArbitraryAddressCanDrainFunds(address caller)`** & **`testFuzz_anyArbitraryAddressCanTakeOwnership(address caller)`**: Foundry's fuzzer runs each test 1,000 times (configured in `foundry.toml`) with random addresses to prove the bug is not tied to one hardcoded account — *any* non-owner on Ethereum can exploit it. The `vm.assume(...)` guards filter out `owner`, precompiles (`<= 0xff`), and contracts that cannot receive ETH via `.transfer()`.
 
 ## Key points for the oral defense
-- **Why is this Critical?** Zero preconditions beyond any ETH sitting in the contract; one transaction drains 100% of funds.
-- **Why `Ownable2Step` instead of plain `Ownable`?** Plain `Ownable` transfers ownership in one transaction, so a typo in the new address permanently bricks admin control. `Ownable2Step` requires the new owner to call `acceptOwnership()`.
-- **Why is `onlyOwner` alone not enough for `retirerFondsAdmin`?** Even if restricted to `owner`, an admin function that can withdraw arbitrary ETH lets a compromised or malicious owner rug-pull user collateral. The secured contract must protect user collateral (`totalGarantie`) from admin withdrawal.
+- **Why is this Critical?** Zero preconditions beyond ETH sitting in the contract; one transaction steals 100% of user collateral.
+- **Why add fuzz tests to an access-control PoC?** Deterministic tests prove one attacker works; fuzz tests prove the absence of *any* whitelist or role check across 1,000 arbitrary callers.
+- **Why `Ownable2Step` instead of plain `Ownable`?** Plain `Ownable` transfers ownership in one call, so a typo in the new address permanently bricks admin control. `Ownable2Step` requires the new owner to accept.
+- **Why is `onlyOwner` alone not enough for `retirerFondsAdmin`?** Even if restricted to `owner`, an admin function that withdraws arbitrary ETH creates a rug-pull risk. The secured contract must protect user collateral (`totalGarantie`) from admin withdrawal.
