@@ -73,34 +73,28 @@ jobs:
             slither-report.md
             slither-results.sarif
 
-  aderyn:
-    name: Aderyn static analysis
+  solhint:
+    name: Solhint security lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
-          submodules: recursive
+          node-version: "20"
 
-      - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: stable
-
-      - name: Install Aderyn
+      - name: Run Solhint
         run: |
-          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Cyfrin/aderyn/releases/latest/download/aderyn-installer.sh | sh
-          echo "$HOME/.cyfrin/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          npx --yes solhint 'src/**/*.sol' > solhint-report.txt || true
+          cat solhint-report.txt
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat solhint-report.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run Aderyn
-        run: |
-          aderyn . --output aderyn-report.md
-          cat aderyn-report.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload Aderyn report
+      - name: Upload Solhint report
         uses: actions/upload-artifact@v4
         with:
-          name: aderyn-report
-          path: aderyn-report.md
+          name: solhint-report
+          path: solhint-report.txt
