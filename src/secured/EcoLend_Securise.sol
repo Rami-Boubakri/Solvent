@@ -5,13 +5,14 @@ import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { Ownable2Step } from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { AggregatorV3Interface } from "@chainlink/contracts/src/v0.8/shared/interfaces/AggregatorV3Interface.sol";
 
-/// @title  EcoLendSecurise — Hardened EcoLend Lending Protocol (Step 3)
-/// @notice Preserves all EcoLend business features while remediating F-01 through F-08.
-/// @dev    Ownership split to avoid merge conflicts:
-///         - Rami:  Constructor & Oracle (F-02, F-03), Admin & Bounds (F-01, F-06), Safe ETH & receive() (F-08, last)
-///         - Rayen: Deposit/Withdraw/Borrow/Repay/Interest (F-04, F-07) and Liquidation (F-05)
+/// @title EcoLendSecurise — Hardened EcoLend Lending Protocol
+/// @notice Preserves EcoLend business features while remediating F-01 through F-08.
+/// @dev Ownership split:
+///      Rami: Constructor, Oracle, Admin, Bounds, Safe ETH and receive().
+///      Rayen: Deposit, Withdraw, Borrow, Repay, Interest and Liquidation.
 contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     // =========================================================================
     // CONSTANTS & BOUNDS
@@ -23,6 +24,9 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     uint256 public constant MAX_BORROW_RATIO = 80;
     uint256 public constant MAX_ANNUAL_INTEREST_RATE = 50;
     uint256 public constant MAX_ORACLE_STALENESS = 1 hours;
+
+    // Rayen: 5% liquidation incentive.
+    uint256 public constant LIQUIDATION_BONUS = 5;
 
     // =========================================================================
     // STATE VARIABLES
@@ -38,6 +42,9 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     mapping(address => uint256) public garantieDeposee;
     mapping(address => uint256) public montantEmprunte;
     mapping(address => uint256) public dernierInteretCalcule;
+
+    // Rayen: fractional interest remainder, in numerator units.
+    mapping(address => uint256) public interetRestant;
 
     uint256 public totalGarantie;
     uint256 public totalEmprunte;
@@ -73,104 +80,238 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     error InsufficientRepayment();
 
     // =========================================================================
-    // CONSTRUCTOR — [Rami: F-03]
+    // CONSTRUCTOR — RAMI
     // =========================================================================
 
-    /// @notice Initializes ownership via Ownable2Step and requires a non-zero oracle address at deployment.
     constructor(address initialOracle) Ownable(msg.sender) {
         if (initialOracle == address(0)) revert ZeroAddress();
+
         oraclePrix = initialOracle;
         priceFeed = AggregatorV3Interface(initialOracle);
     }
 
-    /// @notice Backwards-compatible alias for EcoLend's `proprietaire()` getter.
     function proprietaire() external view returns (address) {
         return owner();
     }
 
     // =========================================================================
-    // RAYEN'S SECTION — Deposit, Withdraw, Borrow, Repay, Interest, Liquidation
-    //                   (F-04, F-05, F-07)
+    // RAYEN'S SECTION — F-04, F-05, F-07
     // =========================================================================
 
+    /// @notice Deposit ETH as collateral.
     function deposerGarantie() external payable whenNotPaused {
-        // TODO [Rayen]: implement hardened deposerGarantie (zero check + accounting)
-        revert NotImplemented();
+        if (msg.value == 0) revert ZeroAmount();
+
+        garantieDeposee[msg.sender] += msg.value;
+        totalGarantie += msg.value;
+
+        if (dernierInteretCalcule[msg.sender] == 0) {
+            dernierInteretCalcule[msg.sender] = block.timestamp;
+        }
+
+        emit DepotGarantie(msg.sender, msg.value);
     }
 
-    function retirerGarantie(
-        uint256 /* montant */
-    )
-        external
-        nonReentrant
-        whenNotPaused
-    {
-        // TODO [Rayen]: implement hardened retirerGarantie (F-04 unit fix + CEI + _safeTransferETH)
-        revert NotImplemented();
+    /// @notice Withdraw collateral while maintaining the borrowing limit.
+    function retirerGarantie(uint256 montant) external nonReentrant whenNotPaused {
+        if (montant == 0) revert ZeroAmount();
+
+        _appliquerInterets(msg.sender);
+
+        uint256 garantie = garantieDeposee[msg.sender];
+
+        if (montant > garantie) {
+            revert WithdrawalTooLarge();
+        }
+
+        uint256 garantieRestante = garantie - montant;
+        uint256 dette = montantEmprunte[msg.sender];
+
+        // F-04: collateral and debt are both denominated in wei.
+        uint256 detteMaximale = Math.mulDiv(garantieRestante, ratioEmpruntMax, 100);
+
+        if (dette > detteMaximale) {
+            revert WithdrawalTooLarge();
+        }
+
+        garantieDeposee[msg.sender] = garantieRestante;
+        totalGarantie -= montant;
+
+        _safeTransferETH(msg.sender, montant);
+
+        emit GarantieRetiree(msg.sender, montant);
     }
 
-    function emprunter(
-        uint256 /* montant */
-    )
-        external
-        nonReentrant
-        whenNotPaused
-    {
-        // TODO [Rayen]: implement hardened emprunter (F-04 unit fix + F-07 interest + CEI + _safeTransferETH)
-        revert NotImplemented();
+    /// @notice Borrow ETH against deposited ETH collateral.
+    function emprunter(uint256 montant) external nonReentrant whenNotPaused {
+        if (montant == 0) revert ZeroAmount();
+
+        _appliquerInterets(msg.sender);
+
+        uint256 garantie = garantieDeposee[msg.sender];
+        uint256 dette = montantEmprunte[msg.sender];
+
+        // F-04: both amounts use the same unit (wei).
+        uint256 limiteEmprunt = Math.mulDiv(garantie, ratioEmpruntMax, 100);
+
+        if (dette > limiteEmprunt || montant > limiteEmprunt - dette) {
+            revert BorrowingLimitExceeded();
+        }
+
+        if (address(this).balance < montant) {
+            revert InsufficientLiquidity();
+        }
+
+        montantEmprunte[msg.sender] = dette + montant;
+        totalEmprunte += montant;
+
+        if (dernierInteretCalcule[msg.sender] == 0) {
+            dernierInteretCalcule[msg.sender] = block.timestamp;
+        }
+
+        _safeTransferETH(msg.sender, montant);
+
+        emit EmpruntEffectue(msg.sender, montant);
     }
 
+    /// @notice Repay outstanding debt, refunding any excess ETH.
     function rembourserEmprunt() external payable nonReentrant whenNotPaused {
-        // TODO [Rayen]: implement hardened rembourserEmprunt (F-07 interest before check + overpayment refund)
-        revert NotImplemented();
+        if (msg.value == 0) revert ZeroAmount();
+
+        _appliquerInterets(msg.sender);
+
+        uint256 dette = montantEmprunte[msg.sender];
+
+        if (dette == 0) {
+            revert InsufficientRepayment();
+        }
+
+        uint256 remboursement = msg.value;
+
+        if (remboursement > dette) {
+            uint256 excedent = remboursement - dette;
+            remboursement = dette;
+
+            montantEmprunte[msg.sender] = 0;
+            totalEmprunte -= remboursement;
+
+            _safeTransferETH(msg.sender, excedent);
+        } else {
+            montantEmprunte[msg.sender] = dette - remboursement;
+            totalEmprunte -= remboursement;
+        }
+
+        emit RemboursementEffectue(msg.sender, remboursement);
     }
 
-    function liquiderPosition(
-        address /* utilisateur */
-    )
-        external
-        payable
-        nonReentrant
-        whenNotPaused
-    {
-        // TODO [Rayen]: implement hardened liquiderPosition (F-05 require debt repayment + liquidation bonus)
-        revert NotImplemented();
+    /// @notice Liquidate an unhealthy position against an ETH repayment.
+    function liquiderPosition(address utilisateur) external payable nonReentrant whenNotPaused {
+        if (utilisateur == address(0)) revert ZeroAddress();
+        if (utilisateur == msg.sender) revert InvalidParameter("liquidator", 0);
+        if (msg.value == 0) revert ZeroAmount();
+
+        _appliquerInterets(utilisateur);
+
+        uint256 garantie = garantieDeposee[utilisateur];
+        uint256 dette = montantEmprunte[utilisateur];
+
+        if (garantie == 0 || dette == 0) {
+            revert PositionStillSafe();
+        }
+
+        // F-04: compare ETH collateral and ETH debt directly.
+        uint256 ratioDette = Math.mulDiv(dette, 100, garantie);
+
+        if (ratioDette < seuilLiquidation) {
+            revert PositionStillSafe();
+        }
+
+        // F-05: the liquidator must repay part or all of the debt.
+        if (msg.value > dette) {
+            revert InsufficientRepayment();
+        }
+
+        uint256 remboursement = msg.value;
+
+        // The liquidator receives a 5% bonus on the repaid amount.
+        uint256 garantieSaisie = Math.mulDiv(remboursement, 100 + LIQUIDATION_BONUS, 100);
+
+        if (garantieSaisie > garantie) {
+            revert WithdrawalTooLarge();
+        }
+
+        // Checks-Effects-Interactions: update accounting before ETH transfer.
+        montantEmprunte[utilisateur] = dette - remboursement;
+        totalEmprunte -= remboursement;
+
+        garantieDeposee[utilisateur] = garantie - garantieSaisie;
+        totalGarantie -= garantieSaisie;
+
+        _safeTransferETH(msg.sender, garantieSaisie);
+
+        emit PositionLiquiditee(utilisateur, msg.sender, garantieSaisie);
     }
 
-    function obtenirValeurGarantie(
-        address /* utilisateur */
-    )
-        public
-        view
-        returns (uint256)
-    {
-        // TODO [Rayen]: implement unit-consistent collateral valuation (F-04)
-        revert NotImplemented();
+    /// @notice Return collateral in wei.
+    function obtenirValeurGarantie(address utilisateur) public view returns (uint256) {
+        return garantieDeposee[utilisateur];
     }
 
-    function obtenirValeurEmpruntee(
-        address /* utilisateur */
-    )
-        public
-        view
-        returns (uint256)
-    {
-        // TODO [Rayen]: implement unit-consistent debt valuation (F-04)
-        revert NotImplemented();
+    /// @notice Return debt in wei.
+    function obtenirValeurEmpruntee(address utilisateur) public view returns (uint256) {
+        return montantEmprunte[utilisateur];
     }
 
-    function _appliquerInterets(
-        address /* utilisateur */
-    )
-        internal
-    {
-        // TODO [Rayen]: implement high-precision interest accrual (F-07)
-        revert NotImplemented();
+    /// @notice Accrue interest while preserving fractional remainders.
+    function _appliquerInterets(address utilisateur) internal {
+        uint256 dernierCalcul = dernierInteretCalcule[utilisateur];
+
+        if (dernierCalcul == 0) {
+            dernierInteretCalcule[utilisateur] = block.timestamp;
+            return;
+        }
+
+        uint256 tempsEcoule = block.timestamp - dernierCalcul;
+
+        if (tempsEcoule == 0) return;
+
+        uint256 dette = montantEmprunte[utilisateur];
+
+        if (dette == 0) {
+            dernierInteretCalcule[utilisateur] = block.timestamp;
+            interetRestant[utilisateur] = 0;
+            return;
+        }
+
+        // Annual interest = debt * annual rate * elapsed time
+        //                    / (365 days * 100).
+        uint256 denominateur = 365 days * 100;
+        uint256 multiplicateur = tauxInteretAnnuel * tempsEcoule;
+
+        uint256 interet = Math.mulDiv(dette, multiplicateur, denominateur);
+
+        uint256 reste = mulmod(dette, multiplicateur, denominateur);
+
+        // Carry forward fractions from previous calculations.
+        uint256 resteTotal = reste + interetRestant[utilisateur];
+
+        if (resteTotal >= denominateur) {
+            interet += 1;
+            resteTotal -= denominateur;
+        }
+
+        interetRestant[utilisateur] = resteTotal;
+
+        if (interet > 0) {
+            montantEmprunte[utilisateur] += interet;
+            totalEmprunte += interet;
+        }
+
+        dernierInteretCalcule[utilisateur] = block.timestamp;
     }
 
     // =========================================================================
-    // RAMI'S SECTION — Oracle (F-02, F-03), Admin & Bounds (F-01, F-06),
-    //                  Safe ETH Handling (F-08, finalized last)
+    // RAMI'S SECTION — UNCHANGED
     // =========================================================================
 
     function obtenirPrixETH() public view returns (uint256) {
