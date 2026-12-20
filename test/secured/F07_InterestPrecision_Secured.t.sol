@@ -15,8 +15,9 @@ contract F07InterestPrecisionSecuredTest is Test {
     uint256 internal constant INITIAL_BORROW = 1 ether;
     uint256 internal constant SMALL_BORROW = 1_000_000;
 
+    uint256 internal constant INTEREST_DENOMINATOR = 365 days * 100;
+
     function setUp() public {
-        // The secured contract requires a non-zero oracle address.
         ecoLend = new EcoLendSecurise(makeAddr("oracle"));
 
         vm.deal(lender, LENDER_LIQUIDITY);
@@ -27,14 +28,12 @@ contract F07InterestPrecisionSecuredTest is Test {
         vm.prank(borrower);
         ecoLend.deposerGarantie{ value: BORROWER_COLLATERAL }();
 
-        // Create and repay an initial loan.
         vm.prank(borrower);
         ecoLend.emprunter(INITIAL_BORROW);
 
         vm.prank(borrower);
         ecoLend.rembourserEmprunt{ value: INITIAL_BORROW }();
 
-        // Create the small debt used to test fractional interest.
         vm.prank(borrower);
         ecoLend.emprunter(SMALL_BORROW);
     }
@@ -43,7 +42,6 @@ contract F07InterestPrecisionSecuredTest is Test {
         uint256 initialDebt = ecoLend.montantEmprunte(borrower);
         uint256 startTime = block.timestamp;
 
-        // Trigger 1,000 interest calculations, one second apart.
         for (uint256 i = 1; i <= 1000; i++) {
             vm.warp(startTime + i);
 
@@ -54,9 +52,75 @@ contract F07InterestPrecisionSecuredTest is Test {
         uint256 finalDebt = ecoLend.montantEmprunte(borrower);
         uint256 actualInterest = finalDebt - initialDebt;
 
-        // The accumulated fractional interest should produce at least 1 wei.
         assertGt(actualInterest, 0, "Fractional interest should accumulate instead of being lost");
 
         assertEq(ecoLend.totalEmprunte(), finalDebt, "Total protocol debt should match borrower debt");
+    }
+
+    function test_interestRateChangeOnlyAppliesToFutureTime() public {
+        uint256 initialDebt = ecoLend.montantEmprunte(borrower);
+
+        uint256 firstPeriod = 30 days;
+        uint256 secondPeriod = 30 days;
+
+        uint256 startTime = block.timestamp;
+
+        vm.warp(startTime + firstPeriod);
+
+        ecoLend.modifierTauxInteret(10);
+
+        vm.warp(startTime + firstPeriod + secondPeriod);
+
+        vm.prank(borrower);
+        ecoLend.retirerGarantie(1);
+
+        uint256 actualDebt = ecoLend.montantEmprunte(borrower);
+        uint256 actualInterest = actualDebt - initialDebt;
+
+        uint256 firstNumerator = initialDebt * 5 * firstPeriod;
+        uint256 firstInterest = firstNumerator / INTEREST_DENOMINATOR;
+        uint256 firstRemainder = firstNumerator % INTEREST_DENOMINATOR;
+
+        uint256 debtAfterFirstPeriod = initialDebt + firstInterest;
+
+        uint256 secondNumerator = debtAfterFirstPeriod * 10 * secondPeriod;
+        uint256 secondInterest = secondNumerator / INTEREST_DENOMINATOR;
+        uint256 secondRemainder = secondNumerator % INTEREST_DENOMINATOR;
+
+        uint256 combinedRemainder = firstRemainder + secondRemainder;
+
+        if (combinedRemainder >= INTEREST_DENOMINATOR) {
+            secondInterest += 1;
+        }
+
+        uint256 expectedInterest = firstInterest + secondInterest;
+
+        assertEq(actualInterest, expectedInterest, "Interest must compound using the rate active during each period");
+
+        assertEq(ecoLend.totalEmprunte(), actualDebt, "Total protocol debt should match borrower debt");
+    }
+
+    function test_fullRepaymentClearsFractionalInterestRemainder() public {
+        vm.warp(block.timestamp + 1);
+
+        vm.prank(borrower);
+        ecoLend.retirerGarantie(1);
+
+        uint256 remainderBeforeRepayment = ecoLend.interetRestant(borrower);
+
+        assertGt(remainderBeforeRepayment, 0, "Test setup must generate a fractional remainder");
+
+        uint256 debt = ecoLend.montantEmprunte(borrower);
+
+        vm.deal(borrower, debt);
+
+        vm.prank(borrower);
+        ecoLend.rembourserEmprunt{ value: debt }();
+
+        assertEq(ecoLend.montantEmprunte(borrower), 0, "Debt should be fully repaid");
+
+        assertEq(ecoLend.interetRestant(borrower), 0, "Full repayment must clear fractional interest remainder");
+
+        assertEq(ecoLend.totalEmprunte(), 0, "Total protocol debt should be zero");
     }
 }

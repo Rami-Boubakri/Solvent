@@ -49,6 +49,14 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     uint256 public totalGarantie;
     uint256 public totalEmprunte;
 
+    // F-07: historical interest-rate checkpoints.
+    struct RateCheckpoint {
+        uint256 timestamp;
+        uint256 rate;
+    }
+
+    RateCheckpoint[] private rateCheckpoints;
+
     // =========================================================================
     // EVENTS
     // =========================================================================
@@ -88,6 +96,8 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
 
         oraclePrix = initialOracle;
         priceFeed = AggregatorV3Interface(initialOracle);
+
+        rateCheckpoints.push(RateCheckpoint({ timestamp: block.timestamp, rate: tauxInteretAnnuel }));
     }
 
     function proprietaire() external view returns (address) {
@@ -188,14 +198,18 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
 
         uint256 remboursement = msg.value;
 
-        if (remboursement > dette) {
+        // Clear fractional interest when the debt is fully repaid.
+        if (remboursement >= dette) {
             uint256 excedent = remboursement - dette;
             remboursement = dette;
 
             montantEmprunte[msg.sender] = 0;
             totalEmprunte -= remboursement;
+            interetRestant[msg.sender] = 0;
 
-            _safeTransferETH(msg.sender, excedent);
+            if (excedent > 0) {
+                _safeTransferETH(msg.sender, excedent);
+            }
         } else {
             montantEmprunte[msg.sender] = dette - remboursement;
             totalEmprunte -= remboursement;
@@ -244,6 +258,11 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
         montantEmprunte[utilisateur] = dette - remboursement;
         totalEmprunte -= remboursement;
 
+        // Clear fractional remainder if liquidation closes the debt.
+        if (remboursement == dette) {
+            interetRestant[utilisateur] = 0;
+        }
+
         garantieDeposee[utilisateur] = garantie - garantieSaisie;
         totalGarantie -= garantieSaisie;
 
@@ -262,7 +281,8 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
         return montantEmprunte[utilisateur];
     }
 
-    /// @notice Accrue interest while preserving fractional remainders.
+    /// @notice Accrue interest using the rate applicable to each historical interval.
+    /// @dev Interest compounds at each rate checkpoint and each accrual call.
     function _appliquerInterets(address utilisateur) internal {
         uint256 dernierCalcul = dernierInteretCalcule[utilisateur];
 
@@ -283,35 +303,89 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
             return;
         }
 
-        // Annual interest = debt * annual rate * elapsed time
-        //                    / (365 days * 100).
         uint256 denominateur = 365 days * 100;
-        uint256 multiplicateur = tauxInteretAnnuel * tempsEcoule;
+        uint256 reste = interetRestant[utilisateur];
+        uint256 interetTotal;
+        uint256 cursor = dernierCalcul;
+        uint256 tauxCourant;
 
-        uint256 interet = Math.mulDiv(dette, multiplicateur, denominateur);
+        // Find the rate that was active at the user's last accrual.
+        for (uint256 i = 0; i < rateCheckpoints.length; i++) {
+            RateCheckpoint memory checkpoint = rateCheckpoints[i];
+
+            if (checkpoint.timestamp <= cursor) {
+                tauxCourant = checkpoint.rate;
+            } else {
+                break;
+            }
+        }
+
+        // Accrue interest separately across each rate-change interval.
+        for (uint256 i = 0; i < rateCheckpoints.length; i++) {
+            RateCheckpoint memory checkpoint = rateCheckpoints[i];
+
+            if (checkpoint.timestamp <= cursor) continue;
+            if (checkpoint.timestamp >= block.timestamp) break;
+
+            uint256 duree = checkpoint.timestamp - cursor;
+
+            (uint256 interet, uint256 nouveauReste) = _calculateInterest(dette, tauxCourant, duree, reste, denominateur);
+
+            dette += interet;
+            interetTotal += interet;
+            reste = nouveauReste;
+
+            cursor = checkpoint.timestamp;
+            tauxCourant = checkpoint.rate;
+        }
+
+        // Accrue the final interval using the latest applicable rate.
+        uint256 dureeFinale = block.timestamp - cursor;
+
+        (uint256 interetFinal, uint256 resteFinal) =
+            _calculateInterest(dette, tauxCourant, dureeFinale, reste, denominateur);
+
+        interetTotal += interetFinal;
+        reste = resteFinal;
+
+        if (interetTotal > 0) {
+            montantEmprunte[utilisateur] += interetTotal;
+            totalEmprunte += interetTotal;
+        }
+
+        interetRestant[utilisateur] = reste;
+        dernierInteretCalcule[utilisateur] = block.timestamp;
+    }
+
+    /// @notice Calculate interest and preserve its fractional remainder.
+    function _calculateInterest(
+        uint256 dette,
+        uint256 taux,
+        uint256 duree,
+        uint256 restePrecedent,
+        uint256 denominateur
+    ) internal pure returns (uint256 interet, uint256 nouveauReste) {
+        if (duree == 0 || taux == 0 || dette == 0) {
+            return (0, restePrecedent);
+        }
+
+        uint256 multiplicateur = taux * duree;
+
+        interet = Math.mulDiv(dette, multiplicateur, denominateur);
 
         uint256 reste = mulmod(dette, multiplicateur, denominateur);
-
-        // Carry forward fractions from previous calculations.
-        uint256 resteTotal = reste + interetRestant[utilisateur];
+        uint256 resteTotal = reste + restePrecedent;
 
         if (resteTotal >= denominateur) {
             interet += 1;
             resteTotal -= denominateur;
         }
 
-        interetRestant[utilisateur] = resteTotal;
-
-        if (interet > 0) {
-            montantEmprunte[utilisateur] += interet;
-            totalEmprunte += interet;
-        }
-
-        dernierInteretCalcule[utilisateur] = block.timestamp;
+        nouveauReste = resteTotal;
     }
 
     // =========================================================================
-    // RAMI'S SECTION — UNCHANGED
+    // RAMI'S SECTION — UNCHANGED EXCEPT F-07 RATE SETTER
     // =========================================================================
 
     function obtenirPrixETH() public view returns (uint256) {
@@ -339,14 +413,27 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
         revert NotImplemented();
     }
 
-    function modifierTauxInteret(
-        uint256 /* nouveauTaux */
-    )
-        external
-        onlyOwner
-    {
-        // TODO [Rami]: implement F-01 onlyOwner + F-06 bounds (<= MAX_ANNUAL_INTEREST_RATE)
-        revert NotImplemented();
+    /// @notice Update the annual interest rate without changing past accrual periods.
+    function modifierTauxInteret(uint256 nouveauTaux) external onlyOwner {
+        if (nouveauTaux > MAX_ANNUAL_INTEREST_RATE) {
+            revert InvalidParameter("tauxInteretAnnuel", nouveauTaux);
+        }
+
+        _recordRateCheckpoint(nouveauTaux);
+        tauxInteretAnnuel = nouveauTaux;
+
+        emit ParametreModifie("tauxInteretAnnuel", nouveauTaux);
+    }
+
+    /// @dev Record the new rate and its effective timestamp.
+    function _recordRateCheckpoint(uint256 nouveauTaux) internal {
+        uint256 length = rateCheckpoints.length;
+
+        if (length > 0 && rateCheckpoints[length - 1].timestamp == block.timestamp) {
+            rateCheckpoints[length - 1].rate = nouveauTaux;
+        } else {
+            rateCheckpoints.push(RateCheckpoint({ timestamp: block.timestamp, rate: nouveauTaux }));
+        }
     }
 
     function modifierOracle(
