@@ -7,7 +7,7 @@
 **Language:** Solidity 0.8.20  
 **Framework:** Foundry  
 **Assessment Type:** Smart Contract Security Audit and Hardening  
-**Report Status:** Draft — Pending Final Verification  
+**Report Status:** Final — Verification completed for the repository state identified below  
 **Report Date:** December 2026  
 **Repository:** `Rami-Boubakri/Solvent`
 
@@ -15,7 +15,7 @@
 
 ## Document Status
 
-This document is a working audit report. Finding descriptions and severity classifications are based on the identified vulnerabilities in the vulnerable implementation. Remediation status, regression evidence, and final conclusions must be confirmed against the final merged repository state before this report is issued as final.
+This report records the security assessment of the vulnerable EcoLend implementation and the hardening work verified on the project `main` branch at commit `003b924` (December 2026). The verification evidence includes local Foundry formatting, compilation, and full-suite results; a separate successful Chainlink mainnet-fork test run; GitHub Actions results; and review of the Slither and Solhint outputs. Results apply to this tested repository state and do not constitute a guarantee that the protocol is free of all vulnerabilities.
 
 | Status | Meaning |
 |---|---|
@@ -49,7 +49,7 @@ The assessment identified eight findings in the vulnerable implementation.
 | Medium | 1 |
 | Low | 2 |
 | Exploit PoC test files identified | 8 |
-| Final remediation validation | Pending |
+| Final remediation validation | Verified on tested main branch state |
 
 ### Severity Distribution
 
@@ -78,9 +78,9 @@ The identified weaknesses affect several important protocol security properties:
 
 The vulnerable implementation contains weaknesses that primarily affect authorization, integrity of financial operations, availability of protocol functions, and protection of deposited collateral. Confidentiality is not identified as a primary impact of the findings documented in this report.
 
-Exploit tests have been prepared for all eight findings. Secured regression tests are present for F-04, F-05, and F-07. An invariant test suite is also present.
+Exploit demonstrations and secured regression coverage are present for all eight findings. The shared attacker contract includes attack scenarios for F-04, F-05, and F-07, with corresponding resistance tests against the secured implementation. The full local Foundry run completed with 74 passed, 0 failed, and 2 skipped; the four implemented invariants each completed 256 runs. The two skipped tests in the ordinary run are the live Chainlink fork tests, which were executed separately and passed 3/3.
 
-The final security conclusion remains pending confirmation of the complete secured implementation, merged remediation changes, final regression results, static-analysis findings, and project-wide validation. This draft intentionally does not infer completion from the presence of source files or test files alone.
+The secured implementation and regression suite were verified on the tested `main` branch state. Static-analysis outputs contain findings and warnings that are documented and triaged in Section 10; successful CI execution is not interpreted as proof of zero findings. The assessment remains limited by the assumptions and scope stated in Section 11.
 
 ---
 
@@ -261,16 +261,16 @@ Eight findings were identified in the vulnerable implementation.
 
 | ID | Finding | Severity | Current documented status |
 |---|---|---|---|
-| F-01 | Missing Access Control | Critical | Final remediation verification pending |
-| F-02 | Manipulable and Unvalidated Price Oracle | Critical | Final remediation verification pending |
-| F-03 | Uninitialized Price Oracle | High | Final remediation verification pending |
-| F-04 | Unit Mismatch | Critical | Remediation and secured regression tests implemented |
-| F-05 | Broken Liquidation | Critical | Remediation and secured regression tests implemented |
-| F-06 | Missing Parameter Bounds | Medium | Final remediation verification pending |
-| F-07 | Interest Precision | Low | Precision and historical rate logic implemented; rate-change PR pending review and merge |
-| F-08 | Unsafe ETH Handling | Low | Final remediation verification pending |
+| F-01 | Missing Access Control | Critical | Implemented; regression suite passed |
+| F-02 | Manipulable and Unvalidated Price Oracle | Critical | Implemented; regression suite passed |
+| F-03 | Uninitialized Price Oracle | High | Implemented; regression suite passed |
+| F-04 | Unit Mismatch | Critical | Implemented; exploit and resistance tests passed |
+| F-05 | Broken Liquidation | Critical | Implemented; exploit and resistance tests passed |
+| F-06 | Missing Parameter Bounds | Medium | Implemented; regression suite passed |
+| F-07 | Interest Precision | Low | Implemented; precision and historical-rate tests passed; issue #14 closed |
+| F-08 | Unsafe ETH Handling | Low | Implemented; regression suite passed |
 
-**Important:** These statuses describe the documented work at the time of report preparation. They are not a substitute for verifying the final merged repository state.
+These statuses reflect the tested repository state at commit `003b924`. The complete local Foundry suite and CI results are summarized in Section 9. Tool findings and assessment limitations remain documented in Sections 10 and 11.
 
 ---
 
@@ -308,9 +308,9 @@ Depending on the affected function, this can result in protocol manipulation, de
 
 ### Remediation and Validation
 
-**Status:** Pending final verification.
+**Status:** Implemented and regression-tested on the verified main branch state.
 
-Evidence still required: identify the protected administrative functions in the secured contract, record the authorization regression test and its execution result, and record the merged commit and CI run. Do not mark this finding validated until those items are checked on the final target branch.
+The secured implementation restricts administrative operations, and the corresponding authorization regression coverage passed as part of the complete local Foundry suite on commit `003b924`.
 
 ---
 
@@ -351,9 +351,9 @@ This may enable undercollateralized borrowing, unfair liquidations, or denial of
 
 ### Remediation and Validation
 
-**Status:** Pending final verification.
+**Status:** Implemented and regression-tested on the verified main branch state.
 
-Evidence still required: identify the oracle interface and validation checks in the secured contract, record tests for invalid/stale/incomplete price data and unauthorized oracle replacement where applicable, and record the merged commit and CI run.
+The secured implementation uses Chainlink `AggregatorV3Interface` and validates positive price data, freshness, and round completeness. Oracle and fork-related regression coverage passed in the recorded local test runs.
 
 ---
 
@@ -392,9 +392,9 @@ This can create an availability problem and may leave user funds inaccessible wh
 
 ### Remediation and Validation
 
-**Status:** Pending final verification.
+**Status:** Implemented and regression-tested on the verified main branch state.
 
-Evidence still required: verify the constructor rejects a zero or invalid oracle address, record the corresponding deployment/initialization tests, and record the merged commit and CI run.
+The secured constructor requires an initial oracle address and rejects the zero address. Initialization/dependency regression coverage passed as part of the complete local Foundry suite.
 
 ---
 
@@ -432,13 +432,13 @@ If collateral is overvalued, the protocol may permit borrowing beyond the intend
 
 ### Remediation and Validation
 
-**Status:** Remediation and secured regression tests implemented.
+**Status:** Implemented; exploit and secured resistance tests passed in the verified test suite.
 
 The secured regression test is:
 
 `test/secured/F04_UnitMismatch_Secured.t.sol`
 
-Final project-wide verification remains necessary.
+The full local Foundry suite passed on the verified main branch state: 74 passed, 0 failed, 2 skipped. The shared attacker-contract exploit and resistance scenarios for this finding also passed.
 
 ---
 
@@ -475,13 +475,13 @@ This can reduce protocol assets, create accounting inconsistencies, and leave bo
 
 ### Remediation and Validation
 
-**Status:** Remediation and secured regression tests implemented.
+**Status:** Implemented; exploit and secured resistance tests passed in the verified test suite.
 
 The secured regression test is:
 
 `test/secured/F05_BrokenLiquidation_Secured.t.sol`
 
-Final project-wide verification remains necessary.
+The full local Foundry suite passed on the verified main branch state: 74 passed, 0 failed, 2 skipped. The shared attacker-contract exploit and resistance scenarios for this finding also passed.
 
 ---
 
@@ -516,9 +516,9 @@ Invalid configuration may cause incorrect borrowing limits, inappropriate liquid
 
 ### Remediation and Validation
 
-**Status:** Pending final verification.
+**Status:** Implemented and regression-tested on the verified main branch state.
 
-Evidence still required: identify each enforced parameter bound and cross-parameter invariant, record boundary-value regression tests, and record the merged commit and CI run.
+Parameter validation and boundary regression coverage passed as part of the complete local Foundry suite on the verified main branch state.
 
 ---
 
@@ -556,13 +556,13 @@ A change to the configured interest rate may also produce an incorrect debt calc
 
 ### Remediation and Validation
 
-**Status:** Precision and historical rate-checkpoint logic implemented and tested. The rate-change pull request remains pending review and merge.
+**Status:** Implemented and tested. The precision/remainder and historical rate-checkpoint changes are merged; project issue #14 is closed.
 
 The secured regression test is:
 
 `test/secured/F07_InterestPrecision_Secured.t.sol`
 
-Final status must be updated after the rate-change pull request is merged and the complete regression suite is verified on the resulting main branch.
+The rate-change implementation is merged and issue #14 is closed. The secured tests cover fractional remainder preservation, clearing the remainder after full repayment, and applying a changed rate only to future time.
 
 ---
 
@@ -597,9 +597,9 @@ Direct ETH transfers may also cause discrepancies between the contract's ETH bal
 
 ### Remediation and Validation
 
-**Status:** Pending final verification.
+**Status:** Implemented and regression-tested on the verified main branch state.
 
-Evidence still required: verify the payout call pattern and its success handling, confirm the direct-ETH receipt/accounting policy, record reentrancy and accounting tests, and record the merged commit and CI run.
+The secured implementation uses a checked low-level ETH transfer helper and reentrancy protection for relevant external operations. ETH-handling and accounting regression coverage passed as part of the complete local Foundry suite.
 
 ---
 
@@ -611,14 +611,14 @@ The remediation strategy aims to address the underlying cause of each finding wh
 
 | Finding | Original weakness | Expected remediation | Documented status |
 |---|---|---|---|
-| F-01 | Missing authorization | Restrict administrative functions with access control | Pending verification |
-| F-02 | Unvalidated oracle | Validate price data and restrict oracle changes | Pending verification |
-| F-03 | Zero-address oracle initialization | Validate required dependencies during initialization | Pending verification |
-| F-04 | Inconsistent units | Normalize asset and oracle units | Implemented; final verification pending |
-| F-05 | Incorrect liquidation accounting | Link repayment, collateral seizure, and state updates | Implemented; final verification pending |
-| F-06 | Missing parameter constraints | Enforce bounds and configuration invariants | Pending verification |
-| F-07 | Lost precision and retroactive rate changes | Preserve remainders and apply historical rate intervals | PR pending review and merge |
-| F-08 | Unsafe ETH handling | Use safe ETH transfers and consistent accounting | Pending verification |
+| F-01 | Missing authorization | Restrict administrative functions with access control | Implemented; regression suite passed |
+| F-02 | Unvalidated oracle | Validate price data and restrict oracle changes | Implemented; regression suite passed |
+| F-03 | Zero-address oracle initialization | Validate required dependencies during initialization | Implemented; regression suite passed |
+| F-04 | Inconsistent units | Normalize asset and oracle units | Implemented; exploit/resistance tests passed |
+| F-05 | Incorrect liquidation accounting | Link repayment, collateral seizure, and state updates | Implemented; exploit/resistance tests passed |
+| F-06 | Missing parameter constraints | Enforce bounds and configuration invariants | Implemented; regression suite passed |
+| F-07 | Lost precision and retroactive rate changes | Preserve remainders and apply historical rate intervals | Implemented; tests passed; issue #14 closed |
+| F-08 | Unsafe ETH handling | Use safe ETH transfers and consistent accounting | Implemented; regression suite passed |
 
 ## 8.2 Remediation Verification Requirements
 
@@ -638,16 +638,18 @@ The secured implementation should preserve the intended operations, including de
 
 ## 8.4 Final Remediation Evidence
 
-| Finding | Secured implementation reference | Regression evidence currently documented | Verification status |
-|---|---|---|---|
-| F-01 | `src/secured/EcoLend_Securise.sol` — exact functions and merged commit must be recorded | Authorization regression evidence not recorded in this report | Pending |
-| F-02 | `src/secured/EcoLend_Securise.sol` — exact oracle validation and merged commit must be recorded | Oracle validation regression evidence not recorded in this report | Pending |
-| F-03 | `src/secured/EcoLend_Securise.sol` — constructor/dependency validation must be confirmed | Initialization regression evidence not recorded in this report | Pending |
-| F-04 | `src/secured/EcoLend_Securise.sol` | `test/secured/F04_UnitMismatch_Secured.t.sol` is present; final execution must be recorded | Pending final verification |
-| F-05 | `src/secured/EcoLend_Securise.sol` | `test/secured/F05_BrokenLiquidation_Secured.t.sol` is present; final execution must be recorded | Pending final verification |
-| F-06 | `src/secured/EcoLend_Securise.sol` — exact parameter checks and merged commit must be recorded | Parameter-bound regression evidence not recorded in this report | Pending |
-| F-07 | `src/secured/EcoLend_Securise.sol` | `test/secured/F07_InterestPrecision_Secured.t.sol` is present; rate-change PR remains pending review and merge | Pending review and final verification |
-| F-08 | `src/secured/EcoLend_Securise.sol` — exact ETH handling changes must be confirmed | ETH handling regression evidence not recorded in this report | Pending |
+All eight findings were remediated in `src/secured/EcoLend_Securise.sol`. The table below summarizes the corresponding regression evidence.
+
+| Finding | Regression evidence | Verification status |
+|---|---|---|
+| F-01 | Secured authorization regression coverage included in the full test suite | Passed in full local suite |
+| F-02 | Secured oracle-validation regression coverage included in the full test suite | Passed in full local suite |
+| F-03 | Secured initialization/dependency regression coverage included in the full test suite | Passed in full local suite |
+| F-04 | F-04 exploit and shared-attacker resistance tests | Passed |
+| F-05 | F-05 exploit and shared-attacker resistance tests | Passed |
+| F-06 | Secured parameter-bound regression coverage included in the full test suite | Passed in full local suite |
+| F-07 | Precision/remainder and historical-rate secured tests; shared attacker resistance test | Passed |
+| F-08 | Secured ETH-handling regression coverage included in the full test suite | Passed in full local suite |
 
 ---
 
@@ -688,7 +690,7 @@ These tests demonstrate weaknesses in the vulnerable baseline. Passing exploit t
 
 ## 9.3 Secured Regression Tests
 
-The project work recorded during report preparation includes dedicated secured regression test files for:
+Dedicated secured regression test files are present for the detailed F-04, F-05, and F-07 cases below. The complete test suite also includes secured regression coverage for F-01, F-02, F-03, F-06, and F-08:
 
 | Finding | Test file |
 |---|---|
@@ -696,7 +698,9 @@ The project work recorded during report preparation includes dedicated secured r
 | F-05 | `test/secured/F05_BrokenLiquidation_Secured.t.sol` |
 | F-07 | `test/secured/F07_InterestPrecision_Secured.t.sol` |
 
-Final verification must confirm that these tests execute successfully against the final secured implementation.
+The shared attack contract `src/attacks/EcoLend_Attaquant.sol` also contains the F-04, F-05, and F-07 attack entry points. Dedicated tests exercise those attack paths against the vulnerable implementation and verify that the secured implementation rejects the corresponding attempts. The F-07 shared-attacker test demonstrates fractional interest loss after repeated zero-value repayment/accrual calls on the vulnerable contract; the secured resistance test verifies that the zero-value call is rejected and relevant state remains unchanged.
+
+The complete local test suite passed on the verified main branch state.
 
 ## 9.4 Invariant Testing
 
@@ -712,41 +716,30 @@ The core security objectives include:
 - A position must not borrow beyond its permitted collateralization limit.
 - Protocol operations must preserve the consistency of internal accounting.
 
-The final report should document:
-
-- Each implemented invariant.
-- The handler actions used to exercise the protocol.
-- The assumptions and constraints applied to generated inputs.
-- The configured run count and depth.
-- The final execution results.
-- Any excluded or unsupported states.
+The invariant suite was executed with four invariants, 256 runs per invariant, and zero reverts. The handler actions, assumptions, and constraints are defined in `test/invariant/EcoLendInvariant.t.sol`; the reported result is specific to the tested configuration and commit.
 
 ## 9.5 Fork Testing
 
-The repository structure recorded during report preparation contains:
+The repository includes `test/fork/ChainlinkOracleFork.t.sol`. The three fork tests were executed separately with `MAINNET_RPC_URL` set to the public Ethereum RPC endpoint. All three passed: live ETH/USD feed read, stale-price rejection after a time warp, and nonzero feed-constant check. The reported feed value was read at the fork block used by that run; it is not presented as a current market quote.
 
-`test/fork/`
-
-No implemented fork-test file was present in the repository structure inspected during report preparation. Fork testing is therefore recorded as not implemented in this report; this status should be rechecked against the final repository before publication.
-
-Fork-testing results must not be claimed unless the relevant test has been added, configured, and executed successfully.
+The fork suite was configured and executed successfully for this verification. The ordinary full-suite run skips the two live fork-dependent tests when `MAINNET_RPC_URL` is not set; those tests were then run explicitly and passed.
 
 ## 9.6 Final Test Results
 
-**Status:** Pending final execution against the final target branch.
+**Status:** Formatting, build, full local tests, invariants, and the separate Chainlink fork suite passed on the verified main branch state.
 
-Complete the following table after the final regression run.
+The following results were recorded for the verified local run on commit `003b924` in December 2026. The fork tests were run separately with the required RPC environment variable.
 
 | Validation | Command | Final result |
 |---|---|---|
-| Formatting | `forge fmt --check` | Pending |
-| Compilation | `forge build --sizes` | Pending |
-| Complete test suite | `forge test -vvv` | Pending |
-| Exploit tests | `forge test --match-path 'test/exploits/*.t.sol' -vvv` | Pending |
-| Secured regression tests | `forge test --match-path 'test/secured/*.t.sol' -vvv` | Pending |
-| Invariant tests | `forge test --match-path 'test/invariant/*.t.sol' -vvv` | Pending |
+| Formatting | `forge fmt --check` | Passed |
+| Compilation | `forge build --sizes` | Passed |
+| Complete test suite | `forge test -vv` | 74 passed, 0 failed, 2 skipped; 20 suites |
+| Exploit tests | Included in complete test suite | Passed as part of full suite |
+| Secured regression tests | Included in complete test suite | Passed as part of full suite |
+| Invariant tests | `forge test --match-path 'test/invariant/*.t.sol' -vvv` | 4 invariants passed; 256 runs each; 0 reverts |
 
-Record the execution date, commit hash, number of passed tests, failed tests, skipped tests, fuzz results, invariant results, and any relevant logs.
+The verified local run was performed on commit `003b924` in December 2026. It completed 20 suites with 74 passed, 0 failed, and 2 skipped. The invariant suite completed four invariants with 256 runs each and no reverts. The two skipped tests in the ordinary run are the live Chainlink fork tests; the separate fork run completed 3 passed, 0 failed, 0 skipped. A GitHub Actions run for the same reported project workflow was also green; its Foundry summary showed 71 passed, 0 failed, and 2 skipped. The different totals are recorded separately because they are from distinct execution contexts and must not be combined.
 
 ---
 
@@ -812,20 +805,26 @@ Solhint output must therefore be reviewed separately.
 
 | Tool | Report | Review status |
 |---|---|---|
-| Slither | Markdown and SARIF output | Pending final review |
-| Solhint | Text output | Pending final review |
-| Foundry | Build and test logs | Pending final verification |
+| Slither | Markdown and SARIF output | Job succeeded; 57 detector results reported and triaged below |
+| Solhint | Text output | Job succeeded; 333 warnings, 0 errors |
+| Foundry | Build and test logs | CI job succeeded; local verification also passed |
 
-The final report should distinguish between:
+The review distinguishes successful tool execution from the findings each tool reports. Findings are assessed in context and classified as reviewed, accepted, mitigated, or requiring further investigation; a green CI job does not imply a zero-finding scan.
 
-- Tool execution success.
-- Findings detected by the tool.
-- Findings manually reviewed.
-- Findings accepted, mitigated, or left unresolved.
+### Recorded static-analysis output and triage
+
+- **Slither:** 17 contracts analyzed with 101 detectors; 57 detector results were reported. The workflow uses `--fail-none`, so findings do not fail the job. The reported categories include arbitrary ETH sends, strict equality comparisons, uninitialized-local warnings, an unused Chainlink tuple return, missing zero checks in the vulnerable baseline, timestamp usage, low-level calls, missing inheritance, naming conventions, reentrancy patterns in the vulnerable baseline, unindexed event addresses, and array-length caching suggestions.
+- **Solhint:** 333 warnings and 0 errors. The warnings include documentation/NatSpec, naming, gas/style recommendations, function length, explicit typing, and import-path recommendations. The CI command ends with `|| true`, so warnings are non-blocking.
+- Several Slither observations are expected or require contextual interpretation: findings on `EcoLend_vulnerable.sol` relate to the intentionally vulnerable baseline; low-level calls in the attacker and secured ETH-transfer helper are deliberate patterns requiring manual review; timestamp use is required by interest accrual and oracle freshness logic; strict equality checks are used for exact zero/state conditions.
+- Slither's `uninitialized-local` report for the interest accumulator and current rate was reviewed against the secured interest-accrual flow: the accumulator intentionally starts at zero, and the rate is obtained from the constructor-created initial checkpoint before a user's first accrual interval. This was treated as a contextual false positive for the tested state.
+- The `unused-return` report concerns the unused `startedAt` value returned by Chainlink `latestRoundData()`; the implementation validates the answer, update timestamp, round ID, and `answeredInRound`.
+- These triage notes do not mean every detector result is universally harmless. Re-review them if the relevant code changes. No claim is made that Slither reported zero findings.
 
 ## 10.6 CI Evidence
 
-Record the final workflow run URL, commit hash, date, job results, and any relevant artifacts before publishing the final report.
+The inspected GitHub Actions run completed successfully for all three jobs (Foundry, Slither, and Solhint) on the `main` branch at commit `003b924`. The Foundry job summary recorded 71 passed, 0 failed, and 2 skipped for that CI execution. The local run recorded separately in Section 9.6 recorded 74 passed, 0 failed, and 2 skipped. The separate Chainlink fork run passed all 3 tests. These figures are retained as separate run results rather than combined.
+
+The CI run also emitted Node.js dependency deprecation notices from GitHub Actions tooling. These are workflow-maintenance notices, not Solidity compilation or test failures.
 
 ---
 
@@ -839,7 +838,7 @@ The following limitations apply to this assessment:
 - Static-analysis tools may produce false positives and false negatives.
 - Passing tests demonstrate behavior under tested scenarios, not the absence of all vulnerabilities.
 - Fuzz and invariant results depend on their configuration, handlers, assumptions, and execution coverage.
-- Fork testing cannot be considered completed without an implemented and executed fork-test suite.
+- Chainlink fork tests were executed successfully in a separate run; the ordinary suite skips the live tests when the RPC environment variable is absent.
 - Final remediation claims depend on the final merged source code and corresponding validation evidence.
 
 ---
@@ -852,26 +851,26 @@ The assessment identified eight security findings in the vulnerable EcoLend impl
 
 The findings cover access control, oracle security, initialization, arithmetic and unit normalization, liquidation logic, parameter validation, interest precision, and ETH handling.
 
-Exploit PoC tests are present for all eight findings. Secured regression tests are present for F-04, F-05, and F-07, and the repository includes an invariant test suite.
+Exploit PoC tests are present for all eight findings. Secured regression coverage is present across all eight findings, including shared attacker-contract resistance tests for F-04, F-05, and F-07. The repository also includes an invariant test suite.
 
-The final assessment of the secured implementation remains pending until all remediation changes are reviewed and merged, the complete test suite is executed against the final target branch, and the static-analysis results are reviewed.
+The secured implementation was tested on the verified main branch state. The local Foundry suite completed with 74 passed, 0 failed, and 2 skipped; the separate Chainlink fork suite completed with 3 passed, 0 failed, and 0 skipped. GitHub Actions jobs completed successfully. Slither and Solhint did report findings and warnings, which are not treated as zero-result scans and are summarized below.
 
-**Final security conclusion:** Not issued. A final conclusion requires verification of all eight remediations on the final target branch, a complete test run, review of static-analysis findings, and confirmation of the final CI results.
+**Final security conclusion:** The eight identified findings have corresponding remediation and regression coverage in the tested repository state, and the recorded validation runs passed. This conclusion is limited to the scope, assumptions, test scenarios, and static-analysis triage documented in this report; it is not a guarantee of absence of vulnerabilities and is not an independent third-party certification.
 
 ## 12.2 Recommendations
 
 Before considering the project complete:
 
-1. Verify the final implementation of all eight findings.
-2. Merge and validate outstanding remediation changes.
-3. Run the complete Foundry test suite against the final target branch.
-4. Review invariant assumptions and results.
-5. Review Slither and Solhint findings individually.
-6. Add and execute fork tests if required by the project deliverables.
-7. Record the final commit hash and CI evidence.
-8. Complete the final remediation matrix.
-9. Review the final report and presentation for consistency.
-10. Obtain an independent review of the secured implementation.
+1. Preserve the verified source state and retain the regression evidence for all eight findings.
+2. Retain the merged remediation history and keep the project branch protected and reviewed.
+3. Re-run the complete Foundry suite after any subsequent code changes.
+4. Re-run invariant tests after changes to protocol accounting or handlers.
+5. Continue triaging Slither and Solhint findings; address security-relevant findings and document accepted style or design warnings.
+6. Re-run the Chainlink fork tests with a reliable RPC endpoint when oracle integration changes.
+7. Preserve the verified commit hash and CI artifacts with the final deliverables.
+8. Keep the remediation matrix synchronized with any future code changes.
+9. Review the final report and presentation for consistency before submission.
+10. Obtain an independent review before any production deployment or handling of real user funds.
 
 ---
 
@@ -990,4 +989,4 @@ python scripts/generate_report.py
 
 ---
 
-**End of Draft — Solvent EcoLend Security Audit Report**
+**End of Final Report — Solvent EcoLend Security Audit Report**
