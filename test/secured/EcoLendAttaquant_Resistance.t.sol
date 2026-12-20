@@ -1,3 +1,4 @@
+
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.20;
 
@@ -10,7 +11,7 @@ import { MockChainlinkAggregator } from "../../src/mocks/MockChainlinkAggregator
 
 /// @title  Step 4 — Resistance Testing (EcoLendAttaquant vs. EcoLendSecurise)
 /// @notice Reuses the exact same EcoLendAttaquant contract from Step 2 against EcoLendSecurise
-///         and proves every attack (F-01, F-02, F-03, F-06, F-08) is blocked with zero state corruption.
+///         and proves every attack (F-01, F-02, F-03, F-04, F-06, F-08) is blocked with zero state corruption.
 contract EcoLendAttaquantResistanceTest is Test {
     EcoLendSecurise internal ecoLend;
     MockChainlinkAggregator internal feed;
@@ -108,6 +109,25 @@ contract EcoLendAttaquantResistanceTest is Test {
         attaquant.attackF03_frontRunOracleInit(address(maliciousOracle));
 
         assertEq(ecoLend.oraclePrix(), address(feed), "oracle remains initial Chainlink feed");
+    }
+
+    function test_resistance_F04_overborrowUnitMismatchBlocked() public {
+        console2.log("=== [Step 4 / F-04] Unit Mismatch Over-Borrow Blocked ===");
+
+        uint256 attackerCollateral = 1 ether;
+        uint256 excessiveBorrow = 10 ether;
+
+        vm.deal(attacker, attackerCollateral);
+
+        vm.prank(attacker);
+        vm.expectRevert(EcoLendSecurise.BorrowingLimitExceeded.selector);
+        attaquant.attackF04_overborrowUnitMismatch{ value: attackerCollateral }(excessiveBorrow);
+
+        assertEq(ecoLend.garantieDeposee(address(attaquant)), 0, "attacker collateral deposit rolled back");
+        assertEq(ecoLend.montantEmprunte(address(attaquant)), 0, "attacker debt remains zero");
+        assertEq(ecoLend.totalEmprunte(), 0, "protocol total debt unchanged");
+        assertEq(ecoLend.totalGarantie(), VICTIM_DEPOSIT, "victim collateral accounting unchanged");
+        assertEq(address(ecoLend).balance, VICTIM_DEPOSIT, "victim funds remain in protocol");
     }
 
     function test_resistance_F06_setInvalidParametersBlocked() public {
