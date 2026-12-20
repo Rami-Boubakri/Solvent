@@ -385,32 +385,53 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     }
 
     // =========================================================================
-    // RAMI'S SECTION — UNCHANGED EXCEPT F-07 RATE SETTER
+    // RAMI'S SECTION — Oracle (F-02, F-03), Admin & Bounds (F-01, F-06),
+    //                  Safe ETH Handling (F-08)
     // =========================================================================
 
+    /// @notice Reads the ETH/USD price from Chainlink with full freshness and round validation.
+    /// @dev    Fixes F-02 (manipulable oracle) and guards against EOA/invalid feeds (F-03).
     function obtenirPrixETH() public view returns (uint256) {
-        // TODO [Rami]: implement Chainlink AggregatorV3Interface read + staleness/round/price checks (F-02)
-        revert NotImplemented();
+        if (address(priceFeed).code.length == 0) {
+            revert InvalidOraclePrice();
+        }
+
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) = priceFeed.latestRoundData();
+
+        if (answer <= 0) {
+            revert InvalidOraclePrice();
+        }
+        if (updatedAt == 0 || block.timestamp < updatedAt || block.timestamp - updatedAt > MAX_ORACLE_STALENESS) {
+            revert StaleOraclePrice();
+        }
+        if (answeredInRound < roundId) {
+            revert IncompleteOracleRound();
+        }
+
+        return uint256(answer);
     }
 
-    function modifierSeuilLiquidation(
-        uint256 /* nouveauSeuil */
-    )
-        external
-        onlyOwner
-    {
-        // TODO [Rami]: implement F-01 onlyOwner + F-06 bounds & invariant (nouveauSeuil > ratioEmpruntMax)
-        revert NotImplemented();
+    /// @notice Updates the liquidation threshold within safe bounds while keeping seuilLiquidation > ratioEmpruntMax.
+    function modifierSeuilLiquidation(uint256 nouveauSeuil) external onlyOwner {
+        if (
+            nouveauSeuil < MIN_LIQUIDATION_THRESHOLD || nouveauSeuil > MAX_LIQUIDATION_THRESHOLD
+                || nouveauSeuil <= ratioEmpruntMax
+        ) {
+            revert InvalidParameter("seuilLiquidation", nouveauSeuil);
+        }
+
+        seuilLiquidation = nouveauSeuil;
+        emit ParametreModifie("seuilLiquidation", nouveauSeuil);
     }
 
-    function modifierRatioEmprunt(
-        uint256 /* nouveauRatio */
-    )
-        external
-        onlyOwner
-    {
-        // TODO [Rami]: implement F-01 onlyOwner + F-06 bounds & invariant (nouveauRatio < seuilLiquidation)
-        revert NotImplemented();
+    /// @notice Updates the max borrow ratio within safe bounds while keeping ratioEmpruntMax < seuilLiquidation.
+    function modifierRatioEmprunt(uint256 nouveauRatio) external onlyOwner {
+        if (nouveauRatio < MIN_BORROW_RATIO || nouveauRatio > MAX_BORROW_RATIO || nouveauRatio >= seuilLiquidation) {
+            revert InvalidParameter("ratioEmpruntMax", nouveauRatio);
+        }
+
+        ratioEmpruntMax = nouveauRatio;
+        emit ParametreModifie("ratioEmpruntMax", nouveauRatio);
     }
 
     /// @notice Update the annual interest rate without changing past accrual periods.
@@ -436,53 +457,63 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
         }
     }
 
-    function modifierOracle(
-        address /* nouvelOracle */
-    )
-        external
-        onlyOwner
-    {
-        // TODO [Rami]: implement F-01 onlyOwner + F-03 zero-address & contract check
-        revert NotImplemented();
+    /// @notice Updates the Chainlink price feed address (owner-only, non-zero contract required).
+    function modifierOracle(address nouvelOracle) external onlyOwner {
+        if (nouvelOracle == address(0)) {
+            revert ZeroAddress();
+        }
+        if (nouvelOracle.code.length == 0) {
+            revert InvalidOraclePrice();
+        }
+
+        oraclePrix = nouvelOracle;
+        priceFeed = AggregatorV3Interface(nouvelOracle);
+        emit ParametreModifie("oraclePrix", uint256(uint160(nouvelOracle)));
     }
 
-    function transfererPropriete(
-        address /* nouveauProprietaire */
-    )
-        external
-        onlyOwner
-    {
-        // TODO [Rami]: implement F-01 Ownable2Step transferOwnership + zero-address check
-        revert NotImplemented();
+    /// @notice Initiates a two-step ownership transfer (Ownable2Step); new owner must call acceptOwnership().
+    function transfererPropriete(address nouveauProprietaire) external onlyOwner {
+        if (nouveauProprietaire == address(0)) {
+            revert ZeroAddress();
+        }
+
+        transferOwnership(nouveauProprietaire);
     }
 
-    function retirerFondsAdmin(
-        uint256 /* montant */
-    )
-        external
-        onlyOwner
-        nonReentrant
-    {
-        // TODO [Rami]: implement F-01 onlyOwner + surplus-only check (cannot touch user collateral)
-        revert NotImplemented();
+    /// @notice Withdraws only protocol surplus ETH above total user collateral (cannot touch user deposits).
+    function retirerFondsAdmin(uint256 montant) external onlyOwner nonReentrant {
+        if (montant == 0) {
+            revert ZeroAmount();
+        }
+
+        uint256 surplus = address(this).balance > totalGarantie ? address(this).balance - totalGarantie : 0;
+        if (montant > surplus) {
+            revert InsufficientLiquidity();
+        }
+
+        _safeTransferETH(owner(), montant);
     }
 
+    /// @notice Emergency circuit breaker — pauses state-changing user actions.
     function pause() external onlyOwner {
         _pause();
     }
 
+    /// @notice Resumes protocol operations after an emergency pause.
     function unpause() external onlyOwner {
         _unpause();
     }
 
+    /// @notice Sends ETH via low-level call instead of .transfer() so smart-contract wallets never run out of gas (F-08).
     function _safeTransferETH(address to, uint256 amount) internal {
-        // TODO [Rami]: finalize in F-08 PR (low-level .call{value: amount}("") + EthTransferFailed check)
         (bool ok,) = payable(to).call{ value: amount }("");
-        if (!ok) revert EthTransferFailed();
+        if (!ok) {
+            revert EthTransferFailed();
+        }
     }
 
+    /// @notice Rejects direct raw ETH transfers to prevent unaccounted balance drift and stranded user funds (F-08).
     receive() external payable {
-        // TODO [Rami]: finalize in F-08 PR — reject unaccounted direct ETH transfers
         revert DirectEthNotAllowed();
     }
 }
