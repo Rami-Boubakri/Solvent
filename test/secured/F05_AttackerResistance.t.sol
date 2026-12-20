@@ -1,4 +1,3 @@
-
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.20;
 
@@ -27,8 +26,7 @@ contract F05AttackerResistanceTest is Test {
     uint256 internal constant BORROW_AMOUNT = 0.5 ether;
 
     function setUp() public {
-        F05AttackerResistanceMockOracle oracle =
-            new F05AttackerResistanceMockOracle();
+        F05AttackerResistanceMockOracle oracle = new F05AttackerResistanceMockOracle();
 
         ecoLend = new EcoLendSecurise(address(oracle));
 
@@ -71,40 +69,16 @@ contract F05AttackerResistanceTest is Test {
         console2.log("[AFTER] Borrower debt:", ecoLend.montantEmprunte(borrower));
         console2.log("[AFTER] Liquidator balance:", liquidator.balance);
 
-        assertEq(
-            ecoLend.garantieDeposee(borrower),
-            collateralBefore,
-            "borrower collateral must remain unchanged"
-        );
+        assertEq(ecoLend.garantieDeposee(borrower), collateralBefore, "borrower collateral must remain unchanged");
 
-        assertEq(
-            ecoLend.montantEmprunte(borrower),
-            debtBefore,
-            "borrower debt must remain unchanged"
-        );
+        assertEq(ecoLend.montantEmprunte(borrower), debtBefore, "borrower debt must remain unchanged");
 
-        assertEq(
-            ecoLend.totalEmprunte(),
-            totalDebtBefore,
-            "protocol total debt must remain unchanged"
-        );
+        assertEq(ecoLend.totalEmprunte(), totalDebtBefore, "protocol total debt must remain unchanged");
 
-        assertEq(
-            ecoLend.totalGarantie(),
-            totalCollateralBefore,
-            "protocol total collateral must remain unchanged"
-        );
+        assertEq(ecoLend.totalGarantie(), totalCollateralBefore, "protocol total collateral must remain unchanged");
 
-        assertEq(
-            liquidator.balance,
-            liquidatorBalanceBefore,
-            "liquidator must not receive collateral"
-        );
+        assertEq(liquidator.balance, liquidatorBalanceBefore, "liquidator must not receive collateral");
 
-        assertEq(
-            address(ecoLend).balance,
-            protocolBalanceBefore,
-            "protocol ETH balance must remain unchanged"
-        );
+        assertEq(address(ecoLend).balance, protocolBalanceBefore, "protocol ETH balance must remain unchanged");
     }
 }
