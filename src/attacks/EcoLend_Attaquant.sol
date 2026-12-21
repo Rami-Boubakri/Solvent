@@ -17,7 +17,6 @@ contract EcoLendAttaquant {
     IEcoLend public immutable TARGET;
     address public immutable ATTACKER;
 
-    error NotImplemented();
     error OnlyAttacker();
     error EthForwardFailed();
     error DirectEthFailed();
