@@ -72,7 +72,6 @@ contract EcoLendSecurise is Ownable2Step, ReentrancyGuard, Pausable {
     // CUSTOM ERRORS
     // =========================================================================
 
-    error NotImplemented();
     error ZeroAddress();
     error ZeroAmount();
     error InvalidParameter(string name, uint256 value);
