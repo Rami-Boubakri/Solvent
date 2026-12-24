@@ -66,7 +66,7 @@ jobs:
           cat slither-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Slither reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: slither-report
           path: |
@@ -94,7 +94,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Solhint report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: solhint-report
           path: solhint-report.txt
